@@ -318,6 +318,15 @@ static void handleRoot() {
       ▶️ Resume App Control
     </button>
 
+    <div class="control-group" style="margin-top: 15px; border-top: 1px solid #ddd; padding-top: 15px;">
+      <label><strong>Step-Loss Check:</strong></label>
+      <button class="btn-warning btn-block" id="home_check_btn" onclick="homeCheck()">
+        🏠 Re-home &amp; Check Steps
+      </button>
+      <small style="color: #666;">Rollers must be stopped. Drives slowly (400 steps/s) to the limit switch, counts the steps, compares with what the firmware expected, then re-zeros. Takes up to ~20 s.</small>
+      <div id="home_check_msg" style="margin-top: 10px; display: none; padding: 8px; border-radius: 4px;"></div>
+    </div>
+
   </div>
 
   <div class="container">
@@ -432,6 +441,55 @@ static void handleRoot() {
           console.log(msg);
           updateDiag();
         });
+    }
+
+    function homeCheck() {
+      const btn = document.getElementById('home_check_btn');
+      const box = document.getElementById('home_check_msg');
+      const show = (html, bg, border) => {
+        box.innerHTML = html;
+        box.style.background = bg;
+        box.style.border = '1px solid ' + border;
+        box.style.display = 'block';
+      };
+      btn.disabled = true;
+      show('⏳ Homing slowly and counting steps...', '#e9ecef', '#ccc');
+      fetch('/home_check', {method: 'POST'})
+        .then(r => r.json())
+        .then(d => {
+          if (d.error) {
+            show('⚠️ ' + d.error, '#fff3cd', '#ffc107');
+          } else if (d.timedOut) {
+            show('❌ Limit switch not found after ' + d.actualSteps + ' steps. Position is now unknown: power cycle to re-home.', '#f8d7da', '#dc3545');
+          } else {
+            const TOL = 5;  // switch trigger repeatability, microsteps
+            let verdict, bg, border;
+            if (d.switchAlreadyPressed) {
+              verdict = 'Carriage was already on the switch, so it was at least ' + d.expectedSteps +
+                        ' steps lower (less resistance) than the firmware thought.';
+              bg = '#f8d7da'; border = '#dc3545';
+            } else if (Math.abs(d.errorSteps) <= TOL) {
+              verdict = '✅ No meaningful step loss.';
+              bg = '#d4edda'; border = '#28a745';
+            } else if (d.errorSteps < 0) {
+              verdict = '⚠️ Carriage was ' + (-d.errorSteps) + ' steps (' + (-d.errorPositions) +
+                        ' positions) LOWER than the firmware thought: steps lost while moving up (toward more resistance), or the carriage crept down while the motor was off.';
+              bg = '#fff3cd'; border = '#ffc107';
+            } else {
+              verdict = '⚠️ Carriage was ' + d.errorSteps + ' steps (' + d.errorPositions +
+                        ' positions) HIGHER than the firmware thought: steps lost while moving down (toward less resistance).';
+              bg = '#fff3cd'; border = '#ffc107';
+            }
+            show('Started at position ' + d.startPos + '.<br>' +
+                 '<strong>Expected ' + d.expectedSteps + ' steps, it actually took ' + d.actualSteps +
+                 ' steps</strong> (difference ' + (d.errorSteps > 0 ? '+' : '') + d.errorSteps + ').<br>' +
+                 verdict + '<br><small>Re-homed and re-zeroed in ' + (d.durationMs / 1000).toFixed(1) + ' s.</small>',
+                 bg, border);
+          }
+          updateDiag();
+        })
+        .catch(e => show('❌ Request failed: ' + e, '#f8d7da', '#dc3545'))
+        .finally(() => { btn.disabled = false; });
     }
 
     function resumeApp() {
@@ -759,6 +817,39 @@ static void handleGradeHold() {
 static void handleResumeApp() {
   gManualHoldActive = false;
   server.send(200, "text/plain", "Manual hold released - App control resumed");
+}
+
+// Re-home slowly and report expected vs actual steps to the limit switch.
+// Blocks the main loop for up to ~20 s, so it is refused while the rollers are moving.
+static const float HOME_CHECK_MAX_SPEED_MPH = 1.0f;
+
+static void handleHomeCheck() {
+  if (currentSpeedMph > HOME_CHECK_MAX_SPEED_MPH) {
+    server.send(409, "application/json",
+                "{\"ok\":false,\"error\":\"Stop the rollers first (speed must be under 1 mph).\"}");
+    return;
+  }
+  if (gIsHoming || gRehomeRequested) {
+    server.send(409, "application/json",
+                "{\"ok\":false,\"error\":\"Homing already in progress.\"}");
+    return;
+  }
+
+  HomeCheckResult r;
+  stepperHomeCheck(r);
+
+  String json = "{";
+  json += "\"ok\":" + String(r.ok ? "true" : "false") + ",";
+  json += "\"timedOut\":" + String(r.timedOut ? "true" : "false") + ",";
+  json += "\"switchAlreadyPressed\":" + String(r.switchAlreadyPressed ? "true" : "false") + ",";
+  json += "\"startPos\":" + String(r.startLogical) + ",";
+  json += "\"expectedSteps\":" + String(r.expectedSteps) + ",";
+  json += "\"actualSteps\":" + String(r.actualSteps) + ",";
+  json += "\"errorSteps\":" + String(r.errorSteps) + ",";
+  json += "\"errorPositions\":" + String((double)r.errorSteps * LOGICAL_MAX / PHYS_MAX_STEPS, 1) + ",";
+  json += "\"durationMs\":" + String(r.durationMs);
+  json += "}";
+  server.send(200, "application/json", json);
 }
 
 static void handleCalibrationJson() {
@@ -1715,6 +1806,7 @@ void webServerInit() {
   server.on("/goto_hold", HTTP_GET, handleGotoHold);
   server.on("/grade_hold", HTTP_GET, handleGradeHold);
   server.on("/resume_app", HTTP_POST, handleResumeApp);
+  server.on("/home_check", HTTP_POST, handleHomeCheck);
   server.on("/calibration.json", HTTP_GET, handleCalibrationJson);
   server.on("/calibration", HTTP_POST, handleCalibrationSet);
   server.on("/calibration/reset", HTTP_POST, handleCalibrationReset);

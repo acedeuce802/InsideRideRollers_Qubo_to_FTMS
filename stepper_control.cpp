@@ -58,6 +58,8 @@ static uint8_t gLimitRawLast = 1;
 static uint32_t gLimitLastChangeMs = 0;
 
 // Homing state
+static const int32_t HOME_BACKOFF_STEPS = 100;   // microsteps backed off the switch to define zero
+static const float HOME_CHECK_SPS = 400.0f;      // home-check seek speed (run speed is 2500)
 static uint32_t gLastLimitTripMs = 0;
 static const uint32_t REHOME_COOLDOWN_MS = 2000;
 
@@ -314,7 +316,7 @@ void stepperHome() {
   // Back off slightly
   Serial.println("[HOME] Backing off from switch...");
   stepperSetDir(true);
-  for (int i = 0; i < 100; i++) {
+  for (int i = 0; i < HOME_BACKOFF_STEPS; i++) {
     stepperPulseOnce();
   }
   
@@ -330,6 +332,98 @@ void stepperHome() {
   
   Serial.println("[HOME] Complete");
   Serial.printf("  Position: phys=%ld log=%ld\n", physStepPos, logStepPos);
+}
+
+// ==================== HOME CHECK (step-loss diagnostic) ====================
+
+static inline void homeCheckPulse(uint32_t intervalUs) {
+  digitalWrite(STEP_PIN, HIGH);
+  delayMicroseconds(2);
+  digitalWrite(STEP_PIN, LOW);
+  delayMicroseconds(intervalUs);
+}
+
+bool stepperHomeCheck(HomeCheckResult& r) {
+  r.ok = false;
+  r.timedOut = false;
+  r.switchAlreadyPressed = false;
+  r.startLogical = logStepPos;
+  // Zero is HOME_BACKOFF_STEPS past the switch trip point, so the switch should
+  // be physStepPos + HOME_BACKOFF_STEPS microsteps away (same approach as homing).
+  r.expectedSteps = physStepPos + HOME_BACKOFF_STEPS;
+  r.actualSteps = 0;
+  r.errorSteps = 0;
+  r.durationMs = 0;
+
+  if (gIsHoming) {
+    Serial.println("[HOMECHK] Skipped - homing already in progress");
+    return false;
+  }
+
+  const uint32_t t0 = millis();
+  const uint32_t intervalUs = spsToIntervalUs(HOME_CHECK_SPS);
+
+  Serial.printf("[HOMECHK] Start: log=%ld phys=%ld, expecting %ld steps to switch at %.0f sps\n",
+                (long)logStepPos, (long)physStepPos, (long)r.expectedSteps, HOME_CHECK_SPS);
+
+  gIsHoming = true;
+  stepperEnable(true);
+  delay(20);  // let the driver energize before the first pulse
+
+  // Settle debounce
+  for (int i = 0; i < 30; i++) {
+    updateLimitDebounce();
+    delay(2);
+  }
+
+  if (limitPressed()) {
+    // Carriage is already on the switch: it is at least HOME_BACKOFF_STEPS
+    // lower than the firmware believes. Count it as 0 steps and back off.
+    r.switchAlreadyPressed = true;
+    Serial.println("[HOMECHK] Switch already pressed before moving");
+  } else {
+    // Seek the switch slowly, counting every pulse
+    stepperSetDir(false);
+    const int32_t maxSteps = PHYS_MAX_STEPS + 4 * HOME_BACKOFF_STEPS;
+    int32_t count = 0;
+    while (!limitPressed() && count < maxSteps) {
+      homeCheckPulse(intervalUs);
+      count++;
+      updateLimitDebounce();
+    }
+    r.actualSteps = count;
+
+    if (!limitPressed()) {
+      r.timedOut = true;
+      r.durationMs = millis() - t0;
+      gIsHoming = false;
+      Serial.printf("[HOMECHK] FAILED - switch not found after %ld steps\n", (long)count);
+      return false;
+    }
+  }
+
+  // Back off and re-zero exactly like stepperHome()
+  stepperSetDir(true);
+  for (int i = 0; i < HOME_BACKOFF_STEPS; i++) {
+    homeCheckPulse(intervalUs);
+  }
+
+  physStepPos = PHYS_MIN_STEPS;
+  logStepPos = stepsToLogical(physStepPos);
+  logStepTarget = logStepPos;
+  physStepTarget = physStepPos;
+
+  gIsHoming = false;
+  gRehomeRequested = false;
+
+  r.errorSteps = r.actualSteps - r.expectedSteps;
+  r.durationMs = millis() - t0;
+  r.ok = true;
+
+  Serial.printf("[HOMECHK] Expected %ld steps, actual %ld steps, error %+ld steps (%.1f positions), %lu ms\n",
+                (long)r.expectedSteps, (long)r.actualSteps, (long)r.errorSteps,
+                (double)r.errorSteps * LOGICAL_MAX / PHYS_MAX_STEPS, (unsigned long)r.durationMs);
+  return true;
 }
 
 // ==================== CONVERSION FUNCTIONS ====================

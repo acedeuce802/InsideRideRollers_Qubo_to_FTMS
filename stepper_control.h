@@ -42,6 +42,24 @@ bool stepperLimitPressed();
 void stepperUpdateLimitDebounce();
 void stepperUpdateSpeedBasedEnable(float speedMph);
 
+// ==================== HOME CHECK (step-loss diagnostic) ====================
+// Drives slowly to the limit switch from the current position, counting steps,
+// and compares that with the count the firmware expects (physStepPos + back-off).
+// Afterwards the carriage is re-homed (zero reset) exactly like stepperHome().
+// BLOCKING: takes up to ~20 s from full travel. Only call while stopped.
+struct HomeCheckResult {
+  bool ok;                    // true if the switch was found and the axis re-homed
+  bool timedOut;              // switch never triggered
+  bool switchAlreadyPressed;  // switch was already pressed before moving
+  int32_t startLogical;       // logical position (0-1000) when the check started
+  int32_t expectedSteps;      // microsteps the firmware expected to reach the switch
+  int32_t actualSteps;        // microsteps it actually took
+  int32_t errorSteps;         // actual - expected
+  uint32_t durationMs;
+};
+
+bool stepperHomeCheck(HomeCheckResult& result);
+
 // Conversion functions
 int32_t logicalToSteps(int32_t logical);
 int32_t stepsToLogical(int32_t steps);

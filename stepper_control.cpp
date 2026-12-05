@@ -237,6 +237,12 @@ static void updateStepperEnableFromError() {
   const int32_t err = iabs32(logStepTarget - logStepPos);
   
   if (!gStepEn) {
+    // Below 2 mph the motor stays off (speed-based disable) until the rollers
+    // spin up again, so app grade/ERG changes while stopped no longer wake it.
+    // Manual moves from the web page are still allowed while stopped.
+    if (gSpeedBasedDisabled && !gManualHoldActive) {
+      return;
+    }
     // Currently disabled: enable when error is large
     if (err >= STEP_ON_DEADBAND_LOG) {
       stepperEnable(true);

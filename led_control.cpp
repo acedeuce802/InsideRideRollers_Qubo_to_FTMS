@@ -178,6 +178,7 @@ static void ledSelectPattern() {
   if (deviceConnected) {
     switch (gMode) {
       case MODE_ERG:
+      case MODE_RESISTANCE:
         ledSetPattern(LED_SOLID);
         return;
       case MODE_SIM:
@@ -192,6 +193,7 @@ static void ledSelectPattern() {
   // Not connected
   switch (gMode) {
     case MODE_ERG:
+    case MODE_RESISTANCE:
       ledSetPattern(LED_SOLID);
       break;
     case MODE_SIM:

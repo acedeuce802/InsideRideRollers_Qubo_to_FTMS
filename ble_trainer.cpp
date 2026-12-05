@@ -202,11 +202,19 @@ void bleInit() {
 
   Serial.println("  FTMS Service configured");
 
-  // Start FTMS service first
+  // Start BOTH services before advertising. On this core (NimBLE backend),
+  // BLEAdvertising::start() starts the GATT server, which looks up every
+  // created service and abort()s if one was never started. Starting Device
+  // Info after advertising caused the boot loop:
+  //   abort() in BLEServer::start() <- BLEAdvertising::start() <- bleInit()
   Serial.println("  Starting FTMS service...");
   pService->start();
   delay(100);  // Allow BLE stack to stabilize
   Serial.println("  FTMS service started");
+
+  Serial.println("  Starting Device Info service...");
+  pDis->start();
+  delay(50);
 
   // ===== Start Advertising =====
   BLEAdvertising* pAdvertising = BLEDevice::getAdvertising();
@@ -227,11 +235,6 @@ void bleInit() {
   
   pAdvertising->start();
   delay(50);  // Allow advertising to stabilize
-
-  // Start Device Info Service AFTER advertising (matches working code)
-  Serial.println("  Starting Device Info service...");
-  pDis->start();
-  delay(50);  // Allow service to stabilize
 
   Serial.println("✓ BLE Started (ESP32 BLE)");
   Serial.printf("  Device Name: %s\n", BLE_DEVICE_NAME);

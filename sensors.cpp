@@ -19,7 +19,10 @@ static volatile uint32_t gLastAcceptedHallUs = 0;
 
 // Hall sensor configuration (using values from config.h)
 static const uint32_t HALL_MIN_DT_US = 1500;       // Reject pulses faster than this
-static const uint32_t HALL_HOLDOFF_US = 3000;      // Anti-chatter holdoff (3ms)
+// Anti-chatter holdoff. Was 3 ms, which capped the measurable speed at ~32 mph
+// (333 pulses/s / 6 magnets = 3333 RPM). With 1 ms, HALL_MIN_DT_US (1.5 ms)
+// is the limit: 667 pulses/s = 6667 RPM = ~64 mph.
+static const uint32_t HALL_HOLDOFF_US = 1000;
 static const uint32_t HALL_TIMEOUT_US = 500000;    // Consider stopped after 500ms without pulse
 static const float MIN_VALID_RPM = 15.0f;          // Below this RPM, treat as stopped (~0.5 mph)
 
@@ -148,16 +151,9 @@ float mphToRpm(float mph) {
 // ==================== POWER CALCULATION ====================
 
 double powerFromSpeedPos(double speedMph, double posLogical) {
-  // Bounds check
-  if ((speedMph < gPowerSpeedAxis[0]) || (speedMph > gPowerSpeedAxis[Xcount - 1])) {
-    Serial.println("[POWER] Speed out of range");
-    return 0;
-  }
-
-  if ((posLogical < gPowerPosAxis[0]) || (posLogical > gPowerPosAxis[Ycount - 1])) {
-    Serial.println("[POWER] Position out of range");
-    return 0;
-  }
+  // Clamp to the table edges (silently: this runs 10x/s)
+  speedMph = constrain(speedMph, gPowerSpeedAxis[0], gPowerSpeedAxis[Xcount - 1]);
+  posLogical = constrain(posLogical, gPowerPosAxis[0], gPowerPosAxis[Ycount - 1]);
 
   // Find grid indices
   int xIndex = 0, yIndex = 0;
@@ -220,16 +216,10 @@ double gErgTable[7][9] = {
 };
 
 double stepFromPowerSpeed(double speedMph, double targetWatts) {
-  // Bounds check
-  if ((speedMph < gErgSpeedAxis[0]) || (speedMph > gErgSpeedAxis[Xcountw - 1])) {
-    Serial.println("[ERG] Speed out of range");
-    return 0;
-  }
-
-  if ((targetWatts < gErgPowerAxis[0]) || (targetWatts > gErgPowerAxis[Ycountw - 1])) {
-    Serial.println("[ERG] Power out of range");
-    return 0;
-  }
+  // Clamp to the table edges (silently: this runs 20x/s). Previously an
+  // out-of-range target returned position 0 = minimum resistance.
+  speedMph = constrain(speedMph, gErgSpeedAxis[0], gErgSpeedAxis[Xcountw - 1]);
+  targetWatts = constrain(targetWatts, gErgPowerAxis[0], gErgPowerAxis[Ycountw - 1]);
 
   // Find grid indices
   int xIndex = 0, yIndex = 0;
@@ -291,17 +281,10 @@ double gSimTable[8][7] = {
 };
 
 double gradeToSteps(double speedMph, double gradePercent) {
-  // Bounds check
-  if ((speedMph < gSimSpeedAxis[0]) || (speedMph > gSimSpeedAxis[Xcountstep - 1])) {
-    Serial.println("[SIM] Speed out of range");
-    return 500;  // Default to mid position
-  }
-
-  if ((gradePercent < gSimGradeAxis[0]) || (gradePercent > gSimGradeAxis[Ycountstep - 1])) {
-    Serial.println("[SIM] Grade out of range");
-    // Clamp instead of returning 0
-    gradePercent = constrain(gradePercent, gSimGradeAxis[0], gSimGradeAxis[Ycountstep - 1]);
-  }
+  // Clamp to the table edges (silently: this runs 20x/s, and steep Zwift
+  // descents below -4% used to print a warning on every call)
+  speedMph = constrain(speedMph, gSimSpeedAxis[0], gSimSpeedAxis[Xcountstep - 1]);
+  gradePercent = constrain(gradePercent, gSimGradeAxis[0], gSimGradeAxis[Ycountstep - 1]);
 
   // Find grid indices
   int xIndex = 0, yIndex = 0;

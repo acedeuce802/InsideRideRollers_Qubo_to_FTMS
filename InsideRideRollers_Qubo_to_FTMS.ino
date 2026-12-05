@@ -26,6 +26,7 @@
 volatile int16_t ergTargetWatts = 0;        // ERG mode target power
 volatile float simGradePercent = 0.0f;      // SIM mode grade
 static int32_t targetLogicalPosition = 0;   // Computed target position
+volatile int32_t resistanceTargetLogical = 0;  // RESISTANCE mode fixed position
 
 // ==================== TIMING ====================
 uint32_t lastPowerNotifyMs = 0;
@@ -141,6 +142,11 @@ void loop() {
         break;
       }
       
+      case MODE_RESISTANCE:
+        // Fixed position requested by the app (opcode 0x04)
+        targetLogicalPosition = resistanceTargetLogical;
+        break;
+
       case MODE_IDLE:
       default:
         // IDLE mode: Use speed-based resistance curve (calibratable)
@@ -213,11 +219,12 @@ void handleSetTargetPower(uint16_t watts) {
 
 void handleSetTargetResistance(uint8_t level) {
   Serial.printf("BLE: Set Target Resistance = %d\n", level);
-  gMode = MODE_ERG;
-  
-  // Map resistance level to stepper position
-  int32_t target = map(level, 0, 100, LOGICAL_MIN, LOGICAL_MAX);
-  stepperSetTarget(target);
+
+  // Map resistance level (0-100) to stepper position. Uses its own mode so the
+  // main loop doesn't overwrite it with the ERG power calculation every 50 ms.
+  if (level > 100) level = 100;
+  resistanceTargetLogical = map(level, 0, 100, LOGICAL_MIN, LOGICAL_MAX);
+  gMode = MODE_RESISTANCE;
   
   uint8_t response[3] = {0x80, 0x04, 0x01};  // Response, Set Target Resistance, Success
   if (pControlPoint) {

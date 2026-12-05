@@ -12,7 +12,8 @@
 enum ControlMode : uint8_t {
   MODE_IDLE = 0,
   MODE_SIM  = 1,   // grade -> steps
-  MODE_ERG  = 2    // (speed, targetW) -> steps
+  MODE_ERG  = 2,   // (speed, targetW) -> steps
+  MODE_RESISTANCE = 3  // FTMS "Set Target Resistance Level": fixed position
 };
 
 extern volatile ControlMode gMode;

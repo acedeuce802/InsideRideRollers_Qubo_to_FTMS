@@ -10,7 +10,7 @@
 #include <Arduino.h>
 
 // ==================== VERSION ====================
-static const char* FW_VERSION = "2026-12_05_02";
+static const char* FW_VERSION = "2026-12_05_03";
 
 // ==================== ZWIFT SPOOFING ====================
 // CRITICAL: Zwift checks BOTH advertising name AND manufacturer

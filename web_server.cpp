@@ -53,6 +53,7 @@ static String buildDiagJson() {
   switch (gMode) {
     case MODE_ERG: modeStr = "ERG"; break;
     case MODE_SIM: modeStr = "SIM"; break;
+    case MODE_RESISTANCE: modeStr = "RES"; break;
     default: modeStr = "IDLE"; break;
   }
 
